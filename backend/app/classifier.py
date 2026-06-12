@@ -31,7 +31,15 @@ from . import config
 from .data_loader import load_complaints
 
 
+# A complaint can conflate several issues (e.g. spoiled food sold at a fake
+# discount). The single most-likely class stays the ONE main category; any
+# other class above this probability share becomes a subcategory — usually
+# 1-2, but more are accepted when the message genuinely mixes topics.
+SUBCATEGORY_THRESHOLD = 0.15
+
+
 @dataclass
+
 class Prediction:
     category: str
     confidence: float                  # top-class probability (predict_proba)
@@ -39,6 +47,7 @@ class Prediction:
     top_words: list[str]               # interpretable: words pushing toward the predicted class
     runner_up_category: "str | None"   # 2nd-most-likely category (for the outcome-aware flag)
     runner_up_confidence: float        # its probability
+    subcategories: list = None         # [{category, confidence}] above SUBCATEGORY_THRESHOLD
 
 
 def build_pipeline() -> Pipeline:
@@ -152,6 +161,7 @@ class ComplaintClassifier:
             top_words=self._top_words(text, top_idx),
             runner_up_category=self.classes[second_idx],
             runner_up_confidence=float(proba[second_idx]),
+            subcategories=extract_subcategories(proba, self.classes, top_idx),
         )
 
     def _top_words(self, text: str, class_idx: int, k: int = 5) -> list[str]:
@@ -174,12 +184,25 @@ class ComplaintClassifier:
         return words
 
 
+def extract_subcategories(proba, classes, top_idx) -> list[dict]:
+    """All classes (except the main one) whose probability clears the threshold,
+    most likely first. The main category is always single; these are the
+    secondary issues a conflated complaint also touches."""
+    subs = [
+        {"category": classes[i], "confidence": round(float(p), 3)}
+        for i, p in enumerate(proba)
+        if i != top_idx and p >= SUBCATEGORY_THRESHOLD
+    ]
+    subs.sort(key=lambda s: s["confidence"], reverse=True)
+    return subs
+
+
 def out_of_fold_predictions(df=None) -> dict:
     """Predict each bundled complaint's category with a model that did NOT train
     on it (5-fold out-of-fold predict_proba). This removes train/test leakage so
     the per-complaint confidence is realistic and the low-confidence review flag
     is meaningful for the demo corpus.
-    Returns {complaint_id: (category, conf, runner_up_category)}.
+    Returns {complaint_id: (category, conf, runner_up_category, subcategories)}.
     """
     if df is None:
         df = load_complaints()
@@ -192,7 +215,9 @@ def out_of_fold_predictions(df=None) -> dict:
     out = {}
     for i, cid in enumerate(df["complaint_id"].astype(str)):
         order = np.argsort(proba[i])[::-1]
-        out[cid] = (classes[order[0]], float(proba[i][order[0]]), classes[order[1]])
+        top_idx = int(order[0])
+        out[cid] = (classes[top_idx], float(proba[i][top_idx]), classes[order[1]],
+                    extract_subcategories(proba[i], classes, top_idx))
     return out
 
 

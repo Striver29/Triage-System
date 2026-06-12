@@ -65,17 +65,28 @@ function adaptComplaint(r) {
     // Triage engine output.
     ai_priority: PRIORITY_LABEL[r.priority_category] || r.priority_category,
     category: prettyCategory(r.predicted_category),
+    // Secondary issues in a conflated complaint (one main category, usually
+    // 0-2 subcategories above the classifier's probability threshold).
+    subcategories: (r.subcategories || []).map((s) => ({
+      category: prettyCategory(s.category),
+      confidence: s.confidence,
+    })),
     recommended_action: r.recommended_action,
     reasoning: r.reasoning,
 
     // Real engine signals (replace the impossible citizen-priority mismatch).
     triage_score: r.triage_score,
     needs_review: r.needs_review,
+    sla_days: r.sla_days,       // recommended handling window, by priority
+    due_date: r.due_date,       // submission_date + sla_days
     confidence: r.confidence,
     labeled_category: prettyCategory(r.labeled_category),
 
     status: r.action_status,
+    status_history: r.status_history || [],       // [{status, changed_at}] timeline
     citizen_priority: r.citizen_priority || null,  // only set for citizen-submitted complaints
+    violation_report: r.violation_report || null,  // LLM MoH report, generated on demand
+    attachments: r.attachments || [],              // filed documents [{filename, size_kb, url}]
     establishment,
   };
 }
@@ -112,6 +123,11 @@ export async function submitComplaint(payload) {
     body: JSON.stringify(payload),
   });
   return adaptComplaint(r);
+}
+
+export async function generateReport(id) {
+  const data = await getJSON(`${API}/complaints/${id}/report`, { method: "POST" });
+  return data.report;
 }
 
 export async function postAction(id, status) {

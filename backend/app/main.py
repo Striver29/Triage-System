@@ -16,15 +16,38 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .pipeline import VALID_STATUSES, TriageStore
+from .report import generate_report
 
-store = TriageStore()
 ROOT = Path(__file__).resolve().parents[2]
+load_dotenv(ROOT / ".env")   # ANTHROPIC_API_KEY etc.; real env vars take precedence
+store = TriageStore()
+
+# Supplementary documents (inspector reports, lab results, …) filed per
+# complaint: backend/attachments/<COMPLAINT_ID>/<filename>.
+ATTACHMENTS_DIR = ROOT / "backend" / "attachments"
+
+
+def attachments_for(complaint_id: str) -> list[dict]:
+    folder = ATTACHMENTS_DIR / complaint_id
+    if not folder.is_dir():
+        return []
+    return [
+        {
+            "filename": f.name,
+            "size_kb": round(f.stat().st_size / 1024),
+            "url": f"/api/complaints/{complaint_id}/attachments/{f.name}",
+        }
+        for f in sorted(folder.iterdir())
+        if f.is_file() and not f.name.startswith(".")
+    ]
 # Prefer the built React dashboard; fall back to the legacy vanilla frontend.
 DASHBOARD_DIST = ROOT / "dashboard" / "dist"
 FRONTEND_DIR = DASHBOARD_DIST if DASHBOARD_DIST.exists() else ROOT / "frontend"
@@ -75,6 +98,8 @@ def get_complaints(
         results = [r for r in results if r["zone"] == zone.upper()]
     if needs_review is not None:
         results = [r for r in results if r["needs_review"] == needs_review]
+    for r in results:
+        r["attachments"] = attachments_for(r["complaint_id"])
     return {"count": len(results), "complaints": results}
 
 
@@ -99,7 +124,18 @@ def get_complaint(complaint_id: str):
     rec = store.by_id.get(complaint_id)
     if rec is None:
         raise HTTPException(status_code=404, detail=f"complaint {complaint_id} not found")
+    rec["attachments"] = attachments_for(complaint_id)
     return rec
+
+
+@app.get("/api/complaints/{complaint_id}/attachments/{filename}")
+def get_attachment(complaint_id: str, filename: str):
+    """Serve a supplementary document filed under a complaint."""
+    path = (ATTACHMENTS_DIR / complaint_id / filename).resolve()
+    # Refuse anything that escapes the attachments folder (e.g. ../../).
+    if not path.is_file() or ATTACHMENTS_DIR.resolve() not in path.parents:
+        raise HTTPException(status_code=404, detail="attachment not found")
+    return FileResponse(path, filename=filename)
 
 
 @app.get("/api/establishments")
@@ -121,6 +157,26 @@ def update_action(complaint_id: str, body: ActionUpdate):
     if rec is None:
         raise HTTPException(status_code=404, detail=f"complaint {complaint_id} not found")
     return {"complaint_id": complaint_id, "action_status": rec["action_status"]}
+
+
+@app.post("/api/complaints/{complaint_id}/report")
+def create_report(complaint_id: str, force: bool = False):
+    """Generate (or return the cached) LLM violation report for a complaint:
+    which Ministry of Health food-safety protocols the complaint likely
+    violates, with citations, evidence, and a recommended priority."""
+    rec = store.by_id.get(complaint_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail=f"complaint {complaint_id} not found")
+    if rec.get("violation_report") and not force:
+        return {"complaint_id": complaint_id, "report": rec["violation_report"], "cached": True}
+    try:
+        report = generate_report(rec)
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except Exception as e:  # anthropic.APIError etc. — surface as upstream failure
+        raise HTTPException(status_code=502, detail=f"report generation failed: {e}")
+    store.set_report(complaint_id, report)
+    return {"complaint_id": complaint_id, "report": report, "cached": False}
 
 
 @app.get("/api/statuses")
