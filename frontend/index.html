@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MOET — Complaint Triage Dashboard</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="title-block">
+      <h1>Consumer Complaint Triage</h1>
+      <p class="subtitle">Ministry of Economy &amp; Trade · Consumer Protection Directorate</p>
+    </div>
+    <div class="accuracy-chip" id="accuracyChip" title="Layer 1 classifier — 5-fold cross-validated accuracy">
+      classifier accuracy <strong id="accuracyVal">—</strong>
+    </div>
+  </header>
+
+  <!-- Summary header -->
+  <section class="summary" id="summary">
+    <div class="summary-group">
+      <h3>Priority</h3>
+      <div class="cards" id="priorityCards"></div>
+    </div>
+    <div class="summary-group">
+      <h3>Establishment zones</h3>
+      <div class="cards" id="zoneCards"></div>
+    </div>
+    <div class="summary-group">
+      <h3>Attention</h3>
+      <div class="cards" id="attentionCards"></div>
+    </div>
+  </section>
+
+  <!-- Filters -->
+  <section class="filters">
+    <label>Priority
+      <select id="filterPriority">
+        <option value="">All</option>
+        <option value="CRITICAL">CRITICAL</option>
+        <option value="HIGH">HIGH</option>
+        <option value="MEDIUM">MEDIUM</option>
+        <option value="LOW">LOW</option>
+      </select>
+    </label>
+    <label>Province
+      <select id="filterProvince"><option value="">All</option></select>
+    </label>
+    <label>Zone
+      <select id="filterZone">
+        <option value="">All</option>
+        <option value="GREEN">🟢 GREEN</option>
+        <option value="YELLOW">🟡 YELLOW</option>
+        <option value="RED">🔴 RED</option>
+        <option value="UNKNOWN">⚪ UNKNOWN</option>
+      </select>
+    </label>
+    <label class="checkbox">
+      <input type="checkbox" id="filterReview" /> Needs human review only
+    </label>
+    <button id="clearFilters" class="ghost">Clear filters</button>
+    <span class="result-count" id="resultCount"></span>
+  </section>
+
+  <!-- Complaint list -->
+  <main>
+    <div class="list-head">
+      <span class="col-priority">Priority</span>
+      <span class="col-score">Score</span>
+      <span class="col-est">Establishment</span>
+      <span class="col-cat">Category</span>
+      <span class="col-action">Recommended action</span>
+      <span class="col-status">Workflow status</span>
+    </div>
+    <div id="complaintList"></div>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
